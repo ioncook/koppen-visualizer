@@ -286,6 +286,27 @@ lastLatLng = (urlParams.get('plat') && urlParams.get('plng')) ?
   { lat: parseFloat(urlParams.get('plat')), lng: parseFloat(urlParams.get('plng')) } : null;
 isPopupOpen = urlParams.get('p') === '1' && lastLatLng !== null;
 
+// Capture popup locations before any syncUrl() call. Startup calls updateLayers()
+// (and therefore syncUrl) before the map 'load' handler runs, and an empty
+// activePopups list would otherwise delete `p` from the URL.
+const initialPopupsToLoad = [];
+const pParam = urlParams.get('p');
+if (pParam && pParam !== '1') {
+  for (const pair of pParam.split(';')) {
+    const parts = pair.split(',');
+    if (parts.length === 2) {
+      const la = parseFloat(parts[0]);
+      const lo = parseFloat(parts[1]);
+      if (!isNaN(la) && !isNaN(lo)) initialPopupsToLoad.push({ lat: la, lng: lo });
+    }
+  }
+} else {
+  const plat = parseFloat(urlParams.get('plat'));
+  const plng = parseFloat(urlParams.get('plng'));
+  if (!isNaN(plat) && !isNaN(plng)) initialPopupsToLoad.push({ lat: plat, lng: plng });
+}
+window.isInitialLoadingPopups = initialPopupsToLoad.length > 0;
+
 let wasCoordsContextMenuFired = false;
 
 function handleCoordContextMenu(mapsUrl, event) {
@@ -614,28 +635,6 @@ map.on('load', () => {
   } else {
     const storedHill = localStorage.getItem('climate_hillshade') === 'true';
     terrainSelect.value = storedHill ? '3d' : 'off';
-  }
-  const initialUrlParams = new URLSearchParams(window.location.search);
-  const initialPopupsToLoad = [];
-  const pParam = initialUrlParams.get('p');
-  if (pParam && pParam !== '1') {
-    const pairs = pParam.split(';');
-    for (const pair of pairs) {
-      const parts = pair.split(',');
-      if (parts.length === 2) {
-        const la = parseFloat(parts[0]);
-        const lo = parseFloat(parts[1]);
-        if (!isNaN(la) && !isNaN(lo)) {
-          initialPopupsToLoad.push({ lat: la, lng: lo });
-        }
-      }
-    }
-  } else {
-    const plat = parseFloat(initialUrlParams.get('plat'));
-    const plng = parseFloat(initialUrlParams.get('plng'));
-    if (!isNaN(plat) && !isNaN(plng)) {
-      initialPopupsToLoad.push({ lat: plat, lng: plng });
-    }
   }
   if (initialPopupsToLoad.length > 1) {
     const multiSel = document.getElementById('multi-popup-select');
@@ -1662,7 +1661,7 @@ function decodeRle(rle, px, py) {
 }
 
 async function queryLocation(lat, lng, isRefresh = false, isClick = false, existingItem = null) {
-  if (!lat) return;
+  if (lat == null || lng == null || isNaN(lat) || isNaN(lng)) return;
   const wrappedLng = ((lng + 180) % 360 + 360) % 360 - 180;
   const clampedLat = Math.max(-89.9, Math.min(89.9, lat));
   if (!isRefresh && queryAbortController) queryAbortController.abort();
