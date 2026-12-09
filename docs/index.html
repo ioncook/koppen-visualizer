@@ -6,6 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Climate Visualizer</title>
   <link rel="icon" href="favicon.png" />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="preconnect" href="https://s3.amazonaws.com" crossorigin />
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@^5.0.0/dist/maplibre-gl.css" />
   <link rel="stylesheet" href="style.css?v=12" />
 </head>
@@ -111,7 +113,7 @@
           <div class="setting-row">
             <span>Projection</span>
             <select id="projection">
-              <option value="mercator" selected>Flat</option>
+              <option value="mercator" selected>Flat (Mercator)</option>
               <option value="globe">Globe</option>
             </select>
           </div>
@@ -184,10 +186,8 @@
     <div id="mobile-search-results" class="mobile-results"></div>
   </div>
 
-  <script src="https://unpkg.com/maplibre-gl@^5.0.0/dist/maplibre-gl.js"></script>
-  <script src="app.js?v=27"></script>
+  <script defer src="https://unpkg.com/maplibre-gl@^5.0.0/dist/maplibre-gl.js"></script>
+  <script defer src="app.js?v=27"></script>
 </body>
-
-</html>
 
 </html>

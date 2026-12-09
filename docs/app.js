@@ -123,18 +123,23 @@ function isLocationVisible(latLng) {
   if (!latLng || isNaN(latLng.lat) || isNaN(latLng.lng)) return false;
   if (!map || !map.transform) return false;
 
-  const mapLngLat = maplibregl.LngLat.convert([latLng.lng, latLng.lat]);
+  const isGlobe = (projectionSelect && projectionSelect.value === 'globe') || (map.transform && map.transform.isGlobeRendering);
+  let lng = latLng.lng;
+  if (!isGlobe) {
+    const centerLng = map.getCenter().lng;
+    lng += Math.round((centerLng - lng) / 360) * 360;
+  }
+  const mapLngLat = maplibregl.LngLat.convert([lng, latLng.lat]);
 
   // 1. Clip space W (behind camera plane) check
   let w = 1;
-  const isGlobe = (projectionSelect && projectionSelect.value === 'globe') || (map.transform && map.transform.isGlobeRendering);
   
   if (isGlobe) {
     const globMat = map.transform._globeViewProjMatrixNoCorrection ||
       (map.transform.currentTransform && map.transform.currentTransform._globeViewProjMatrixNoCorrection);
     if (globMat) {
       const radLat = latLng.lat * Math.PI / 180;
-      const radLng = latLng.lng * Math.PI / 180;
+      const radLng = lng * Math.PI / 180;
       const cosLat = Math.cos(radLat);
       const x = Math.sin(radLng) * cosLat;
       const y = Math.sin(radLat);
@@ -145,7 +150,7 @@ function isLocationVisible(latLng) {
     const pixMat = map.transform._pixelMatrix3D || map.transform._pixelMatrix;
     if (pixMat) {
       const worldSize = map.transform.worldSize;
-      const mx = (latLng.lng + 180) / 360 * worldSize;
+      const mx = (lng + 180) / 360 * worldSize;
       const radLat = latLng.lat * Math.PI / 180;
       const my = (1 - Math.log(Math.tan(radLat) + 1 / Math.cos(radLat)) / Math.PI) / 2 * worldSize;
       w = mx * pixMat[3] + my * pixMat[7] + pixMat[15];
@@ -163,7 +168,7 @@ function isLocationVisible(latLng) {
   }
 
   // 3. Screen projection bounds check (with padding so popup body isn't clipped early)
-  const point = map.project([latLng.lng, latLng.lat]);
+  const point = map.project([lng, latLng.lat]);
   const canvas = map.getCanvas();
   if (!canvas) return false;
 
@@ -186,10 +191,11 @@ function isLocationVisible(latLng) {
 }
 
 function updatePopupMarkerVisibility() {
+  if (activePopups.length === 0) return;
   const isMobile = window.innerWidth < 600;
 
   // Sort desktop popups by depth so popup nearest to camera is on top
-  if (!isMobile && activePopups.length > 0) {
+  if (!isMobile) {
     const depths = activePopups.map(item => ({
       item,
       depth: getDepth(item.latLng)
@@ -199,7 +205,8 @@ function updatePopupMarkerVisibility() {
     depths.forEach((entry, idx) => {
       const el = (entry.item.popup && entry.item.popup.getElement ? entry.item.popup.getElement() : entry.item.popup?._container);
       if (el) {
-        el.style.zIndex = String(2000 + idx + 1);
+        const nextZ = String(2000 + idx + 1);
+        if (el.style.zIndex !== nextZ) el.style.zIndex = nextZ;
       }
     });
   }
@@ -209,18 +216,23 @@ function updatePopupMarkerVisibility() {
     const popupEl = (item.popup && item.popup.getElement ? item.popup.getElement() : item.popup?._container);
     if (popupEl && item.popup && item.popup.isOpen()) {
       const popupVisible = isMobile ? true : visible;
-      popupEl.style.opacity = popupVisible ? '1' : '0';
-      popupEl.style.visibility = popupVisible ? 'visible' : 'hidden';
-      popupEl.style.pointerEvents = popupVisible ? 'auto' : 'none';
+      const nextOp = popupVisible ? '1' : '0';
+      if (popupEl.style.opacity !== nextOp) {
+        popupEl.style.opacity = nextOp;
+        popupEl.style.visibility = popupVisible ? 'visible' : 'hidden';
+        popupEl.style.pointerEvents = popupVisible ? 'auto' : 'none';
+      }
     }
 
     if (item.marker) {
       const markerEl = item.marker.getElement();
       if (markerEl) {
-        // Pin marker on map becomes invisible when off-screen/occluded in both desktop & mobile modes
-        markerEl.style.opacity = visible ? '1' : '0';
-        markerEl.style.visibility = visible ? 'visible' : 'hidden';
-        markerEl.style.pointerEvents = visible ? 'auto' : 'none';
+        const nextOp = visible ? '1' : '0';
+        if (markerEl.style.opacity !== nextOp) {
+          markerEl.style.opacity = nextOp;
+          markerEl.style.visibility = visible ? 'visible' : 'hidden';
+          markerEl.style.pointerEvents = visible ? 'auto' : 'none';
+        }
       }
     }
   });
@@ -813,31 +825,33 @@ function updateLegend(type, isCompare) {
   if (type === 'koppen') {
     titleEl.innerText = isCompare ? "Köppen Category Shift" : "Köppen-Geiger Class";
     if (isCompare) {
+      const shiftColors = ['#8000ff', '#0000ff', '#00ffff', '#00ff00', '#ffff00', '#ff8000', '#ff0000'];
       contentEl.innerHTML = `
-        <div class="gradient-bar" style="background: linear-gradient(to right, #8000ff, #0000ff, #00ffff, #00ff00, #ffff00, #ff8000, #ff0000);"></div>
-        <div class="legend-labels"><span>Cooler Shift</span><span>Same</span><span>Warmer Shift</span></div>
+        <div class="gradient-bar" style="display:flex; overflow:hidden;">${shiftColors.map(c => `<div style="flex:1; background:${c};"></div>`).join('')}</div>
+        <div class="legend-labels"><span>Cooler/Wetter</span><span>Same</span><span>Warmer/Drier</span></div>
       `;
     } else contentEl.innerHTML = `<div style="font-size:10px; color:#888;">Color indicates climate zone classification</div>`;
   } else if (type === 'temp') {
     titleEl.innerText = isCompare ? "Temperature Change" : `${mText} Average Temperature`;
     const t1 = isMetric ? "-0.8°C" : "-1.5°F";
     const t2 = isMetric ? "+1.7°C" : "+3°F";
-    const tMin = isMetric ? "-30°C" : "-22°F";
-    const tMax = isMetric ? "30°C" : "86°F";
+    const tMin = isMetric ? "-40°C" : "-40°F";
+    const tMax = isMetric ? "40°C" : "104°F";
     const tempGradient = isCompare ?
-      `linear-gradient(to right, hsl(240, 100%, 40%), hsl(120, 100%, 40%), hsl(0, 100%, 40%))` :
-      `linear-gradient(to right, 
+      `linear-gradient(to right, hsl(240, 100%, 50%), hsl(180, 100%, 50%), hsl(120, 100%, 50%), hsl(60, 100%, 50%), hsl(0, 100%, 50%))` :
+      `linear-gradient(to right,
       hsl(314, 22.1%, 73.3%) 0%,
-      hsl(311, 39.7%, 45.5%) 10%,
-      hsl(281, 31.7%, 50.6%) 20%,
-      hsl(178, 46.3%, 73.7%) 30%,
-      hsl(173, 39.9%, 58.2%) 40%,
-      hsl(196, 40.3%, 56.7%) 45%,
-      hsl(217, 47.9%, 57.1%) 50%,
-      hsl(153, 29.5%, 37.8%) 52%,
-      hsl(69, 71.9%, 33.5%) 66%,
-      hsl(45, 96.8%, 48.4%) 85%,
-      hsl(17, 81.8%, 50.4%) 100%)`;
+      hsl(311.1, 39.7%, 45.5%) 6.25%,
+      hsl(280.5, 31.7%, 50.6%) 18.6%,
+      hsl(178.1, 46.3%, 73.7%) 31.1%,
+      hsl(172.9, 39.9%, 58.2%) 39.8%,
+      hsl(195.5, 40.3%, 56.7%) 44.8%,
+      hsl(217.1, 47.9%, 57.1%) 50%,
+      hsl(152.6, 29.5%, 37.8%) 51.1%,
+      hsl(69.3, 71.9%, 33.5%) 62.3%,
+      hsl(44.9, 96.8%, 48.4%) 76.1%,
+      hsl(16.8, 81.8%, 50.4%) 87.3%,
+      hsl(13.8, 92.7%, 28.6%) 100%)`;
     const tMid = isCompare ? "0" : (isMetric ? "0°" : "32°F");
     contentEl.innerHTML = `
       <div class="gradient-bar" style="background: ${tempGradient};"></div>
@@ -847,7 +861,7 @@ function updateLegend(type, isCompare) {
     titleEl.innerText = isCompare ? "Precipitation Change" : `${mText} Average Precipitation`;
     if (isCompare) {
       contentEl.innerHTML = `
-        <div class="gradient-bar" style="background: linear-gradient(to right, #ff0000, #00ff00, #0000ff);"></div>
+        <div class="gradient-bar" style="background: linear-gradient(to right, hsl(0, 100%, 50%), hsl(60, 100%, 50%), hsl(120, 100%, 50%), hsl(180, 100%, 50%), hsl(240, 100%, 50%));"></div>
         <div class="legend-labels"><span>Drier</span><span>Stable</span><span>Wetter</span></div>
       `;
     } else {
@@ -861,9 +875,15 @@ function updateLegend(type, isCompare) {
     }
   } else if (type === 'precip_max' || type === 'precip_min') {
     titleEl.innerText = type === 'precip_max' ? "Wettest Month" : "Driest Month";
+    const monthColors = [
+      'rgb(194, 9, 86)', 'rgb(204, 0, 199)', 'rgb(122, 0, 204)', 'rgb(0, 91, 204)',
+      'rgb(6, 151, 197)', 'rgb(2, 201, 148)', 'rgb(2, 201, 33)', 'rgb(146, 204, 0)',
+      'rgb(204, 162, 0)', 'rgb(204, 118, 0)', 'rgb(204, 61, 0)', 'rgb(204, 0, 0)'
+    ];
+    const monthAbbr = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
     contentEl.innerHTML = `
-      <div class="gradient-bar" style="background: linear-gradient(to right, rgb(194, 9, 86) 0%, rgb(204, 0, 199) 9%, rgb(122, 0, 204) 18%, rgb(0, 91, 204) 27%, rgb(6, 151, 197) 36%, rgb(2, 201, 148) 45%, rgb(2, 201, 33) 54%, rgb(146, 204, 0) 63%, rgb(204, 162, 0) 72%, rgb(204, 118, 0) 81%, rgb(204, 61, 0) 90%, rgb(204, 0, 0) 100%);"></div>
-      <div class="legend-labels"><span>Jan</span><span>Jul</span><span>Dec</span></div>
+      <div class="gradient-bar" style="display:flex; overflow:hidden;">${monthColors.map(c => `<div style="flex:1; background:${c};"></div>`).join('')}</div>
+      <div class="legend-labels" style="display:flex;">${monthAbbr.map(m => `<span style="flex:1; text-align:center;">${m}</span>`).join('')}</div>
     `;
   }
 }
@@ -1219,9 +1239,11 @@ document.getElementById('status').innerText = "Click map to load high-res climat
 
 function getTempColor(t) {
   const points = [
-    { t: -70.15, h: 313.3, s: 24.3, l: 36.3 },
-    { t: -55.15, h: 314.0, s: 22.1, l: 73.3 },
-    { t: -40.15, h: 311.1, s: 39.7, l: 45.5 },
+    { t: -70.15, h: 314.0, s: 0.0, l: 100.0 },
+    { t: -60.0, h: 314.0, s: 0.0, l: 98.0 },
+    { t: -50.0, h: 314.0, s: 8.0, l: 92.0 },
+    { t: -40.0, h: 314.0, s: 22.1, l: 73.3 },
+    { t: -35.0, h: 311.1, s: 39.7, l: 45.5 },
     { t: -25.15, h: 280.5, s: 31.7, l: 50.6 },
     { t: -15.15, h: 178.1, s: 46.3, l: 73.7 },
     { t: -8.15, h: 172.9, s: 39.9, l: 58.2 },
@@ -1446,7 +1468,7 @@ function buildPopupHtml(item) {
 
   if (isCompare) {
     html += `
-      <div style="font-weight:700; border-bottom:1px solid var(--border); padding-bottom:4px; margin-bottom:5px; display: flex; align-items: center; min-height: 36px;">
+      <div style="font-weight:700; border-bottom:1px solid var(--border); padding-bottom:8px; margin-top:-2px; margin-bottom:5px; display: flex; align-items: center; min-height: 36px;">
         <div style="display: flex; align-items: center; cursor: pointer; gap: 4px;" onclick="event.stopPropagation(); setLayer('koppen')">
           <span style="background:${COLORS[d1.i]}; color:#000; padding:1.5px 8px; border-radius:3px; font-size: 14px; text-decoration: underline;">${info1[0]}</span>
           <span style="margin: 0 4px; color: var(--text-dim); font-size: 16px;">&rarr;</span>
@@ -1454,12 +1476,12 @@ function buildPopupHtml(item) {
         </div>
         <div class="popup-header-right">
           ${coordHtml}
-          <div>Elev: ${item.queryData.elevation || 'N/A'}${(item.queryData.elevation && item.queryData.elevation !== '---' && item.queryData.elevation !== 'N/A') ? (isMetric ? 'm' : 'ft') : ''}</div>
+          <div>Elev: ${formatElevation(item.queryData.elevation, isMetric)}</div>
         </div>
       </div>`;
   } else {
     html += `
-      <div style="font-weight:700; border-bottom:1px solid var(--border); padding-bottom:4px; margin-bottom:5px; display: flex; align-items: center;">
+      <div style="font-weight:700; border-bottom:1px solid var(--border); padding-bottom:8px; margin-top:-2px; margin-bottom:5px; display: flex; align-items: center;">
         <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 2px;">
            <div style="display: flex; align-items: center; gap: 8px;">
              <span style="background:${COLORS[d1.i]}; color:#000; padding:1px 6px; border-radius:3px; text-decoration: underline; cursor: pointer;" onclick="event.stopPropagation(); setLayer('koppen')">${info1[0]}</span>
@@ -1471,7 +1493,7 @@ function buildPopupHtml(item) {
         </div>
         <div class="popup-header-right">
           ${coordHtml}
-          <div>Elev: ${item.queryData.elevation || 'N/A'}${(item.queryData.elevation && item.queryData.elevation !== '---' && item.queryData.elevation !== 'N/A') ? (isMetric ? 'm' : 'ft') : ''}</div>
+          <div>Elev: ${formatElevation(item.queryData.elevation, isMetric)}</div>
         </div>
       </div>`;
   }
@@ -1607,11 +1629,9 @@ function showPopupForItem(item) {
       item.marker.remove();
     }
     const el = document.createElement('div');
-    el.style.width = '24px';
-    el.style.height = '34px';
-    el.innerHTML = `<svg width="24" height="34" viewBox="0 -1 24 33" style="overflow: visible;"><path d="M12 0C5.37 0 0 5.37 0 12c0 9 12 20 12 20s12-11 12-20c0-6.63-5.37-12-12-12zm0 18c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6z" fill="var(--pin-color)" stroke="var(--pin-stroke)" stroke-width="0.6" stroke-linejoin="round" fill-rule="evenodd" /></svg>`;
+    el.className = 'mobile-pin-crosshair';
     const markerLngLat = [item.latLng.lng, item.latLng.lat];
-    item.marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(markerLngLat).addTo(map);
+    item.marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat(markerLngLat).addTo(map);
     window.currentMarker = item.marker;
 
     const onTerrainData = (e) => {
@@ -1658,6 +1678,84 @@ function decodeRle(rle, px, py) {
     cur += count;
   }
   return 0;
+}
+
+function formatElevation(elevMeters, isMetric) {
+  if (elevMeters === '---') return '---';
+  if (elevMeters === null || elevMeters === undefined || isNaN(elevMeters)) return 'N/A';
+  const val = Math.round(isMetric ? elevMeters : elevMeters * 3.28084);
+  return `${val}${isMetric ? 'm' : 'ft'}`;
+}
+
+const terrariumTileCache = new Map();
+const terrariumPending = new Map();
+let terrariumCanvas = null, terrariumCtx = null;
+
+async function fetchTerrariumTile(z, tx, ty) {
+  const key = `${z}/${tx}/${ty}`;
+  if (terrariumTileCache.has(key)) return terrariumTileCache.get(key);
+  if (terrariumPending.has(key)) return terrariumPending.get(key);
+
+  const p = fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`)
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+    .then(blob => createImageBitmap(blob))
+    .then(bmp => {
+      if (!terrariumCanvas) {
+        terrariumCanvas = document.createElement('canvas');
+        terrariumCanvas.width = 256;
+        terrariumCanvas.height = 256;
+        terrariumCtx = terrariumCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      terrariumCtx.drawImage(bmp, 0, 0, 256, 256);
+      bmp.close();
+      const data = terrariumCtx.getImageData(0, 0, 256, 256).data;
+      if (terrariumTileCache.size >= 32) {
+        terrariumTileCache.delete(terrariumTileCache.keys().next().value);
+      }
+      terrariumTileCache.set(key, data);
+      terrariumPending.delete(key);
+      return data;
+    })
+    .catch(() => {
+      terrariumPending.delete(key);
+      return null;
+    });
+
+  terrariumPending.set(key, p);
+  return p;
+}
+
+async function fetchElevationMeters(lat, lng, signal) {
+  // 1. Decode directly from AWS Terrarium DEM tiles (fast, cached per tile, no rate limits)
+  if (lat > -85 && lat < 85) {
+    const z = 10;
+    const n = 1 << z;
+    const xFloat = ((lng + 180) / 360) * n;
+    const latRad = lat * Math.PI / 180;
+    const yFloat = (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n;
+    const tx = ((Math.floor(xFloat) % n) + n) % n;
+    const ty = Math.max(0, Math.min(n - 1, Math.floor(yFloat)));
+    const px = Math.min(255, Math.floor((xFloat - Math.floor(xFloat)) * 256));
+    const py = Math.min(255, Math.floor((yFloat - Math.floor(yFloat)) * 256));
+
+    const data = await fetchTerrariumTile(z, tx, ty);
+    if (signal && signal.aborted) return null;
+    if (data) {
+      const idx = (py * 256 + px) * 4;
+      return (data[idx] * 256 + data[idx + 1] + data[idx + 2] / 256) - 32768;
+    }
+  }
+
+  // 2. Fallback to Open-Meteo if Terrarium tile fails or is out of Mercator bounds
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lat}&longitude=${lng}`, { signal });
+    if (!r.ok) return null;
+    const elevData = await r.json();
+    if (elevData && elevData.elevation && elevData.elevation[0] !== undefined) {
+      return elevData.elevation[0];
+    }
+  } catch (_) {}
+  return null;
 }
 
 async function queryLocation(lat, lng, isRefresh = false, isClick = false, existingItem = null) {
@@ -1743,7 +1841,7 @@ async function queryLocation(lat, lng, isRefresh = false, isClick = false, exist
       isCompare: isComp && d2_raw,
       era: eraSelect.value,
       compareEra: compareSelect.value,
-      elevation: existingItem?.queryData?.elevation || "---"
+      elevation: existingItem?.queryData?.elevation !== undefined ? existingItem.queryData.elevation : "---"
     };
     lastQueryData = queryData;
     document.getElementById('status').innerText = isComp ? "Comparison Data Ready" : "Data Ready";
@@ -1772,43 +1870,22 @@ async function queryLocation(lat, lng, isRefresh = false, isClick = false, exist
       };
     }
 
-    showPopupForItem(item);
-
     const elevKey = `${clampedLat.toFixed(3)}_${wrappedLng.toFixed(3)}`;
-    if (window.elevCache && window.elevCache[elevKey]) {
+    if (!window.elevCache) window.elevCache = {};
+    if (window.elevCache[elevKey] !== undefined) {
       item.queryData.elevation = window.elevCache[elevKey];
       showPopupForItem(item);
     } else {
-      if (!window.elevCache) window.elevCache = {};
-      const elevUrl = `https://api.open-meteo.com/v1/elevation?latitude=${clampedLat}&longitude=${wrappedLng}`;
-      const timeoutId = setTimeout(() => {
-        if (item.queryData && item.queryData.elevation === "---") {
-          item.queryData.elevation = null;
-          showPopupForItem(item);
-        }
-      }, 3000);
-
-      fetch(elevUrl, { signal }).then(r => {
-        clearTimeout(timeoutId);
-        return r.ok ? r.json() : null;
-      }).then(elevData => {
+      showPopupForItem(item);
+      fetchElevationMeters(clampedLat, wrappedLng, signal).then(elevMeters => {
         if (signal.aborted || !item.queryData) return;
-        if (elevData && elevData.elevation && elevData.elevation[0] !== undefined) {
-          let val = elevData.elevation[0];
-          if (document.getElementById('units').value === 'imperial') val = val * 3.28084;
-          const rounded = Math.round(val);
-          item.queryData.elevation = rounded;
-          window.elevCache[elevKey] = rounded;
-          showPopupForItem(item);
+        if (elevMeters !== null && !isNaN(elevMeters)) {
+          item.queryData.elevation = elevMeters;
+          window.elevCache[elevKey] = elevMeters;
         } else {
           item.queryData.elevation = null;
-          showPopupForItem(item);
         }
-      }).catch(() => {
-        if (item.queryData) {
-          item.queryData.elevation = null;
-          showPopupForItem(item);
-        }
+        showPopupForItem(item);
       });
     }
   } catch (err) {
@@ -1832,11 +1909,14 @@ function resetCompass() {
 }
 window.resetCompass = resetCompass;
 
+const compassNeedleEl = document.getElementById('compass-needle-svg');
+let lastCompassBearing = null;
 function updateCompassRotation() {
-  const compass = document.getElementById('compass-needle-svg');
-  if (compass && map) {
-    compass.style.transform = `rotate(${-map.getBearing()}deg)`;
-  }
+  if (!compassNeedleEl || !map) return;
+  const bearing = map.getBearing();
+  if (bearing === lastCompassBearing) return;
+  lastCompassBearing = bearing;
+  compassNeedleEl.style.transform = `rotate(${-bearing}deg)`;
 }
 map.on('rotate', updateCompassRotation);
 map.on('move', updateCompassRotation);
@@ -1848,8 +1928,10 @@ map.on('contextmenu', (e) => {
   lastRightClickTime = now;
 });
 
-let isNavActive = false, wasNavActiveOnDown = false, middleStartPos = { x: 0, y: 0 }, middleCurrentPos = { x: 0, y: 0 }, middleStartLlngLat = null, isDragging = false, smoothedProj = null, navSmoothX = 0, navSmoothY = 0, middleStartTime = 0;
+let isNavActive = false, wasNavActiveOnDown = false, middleStartPos = { x: 0, y: 0 }, middleCurrentPos = { x: 0, y: 0 }, middleStartLlngLat = null, isDragging = false, smoothedProj = null, navSmoothX = 0, navSmoothY = 0, middleStartTime = 0, navCanvasRect = null;
 const crosshair = document.getElementById('nav-crosshair');
+const terrainSelectEl = document.getElementById('terrain-select');
+window.addEventListener('resize', () => { navCanvasRect = null; }, { passive: true });
 
 map.getCanvas().addEventListener('mousedown', (e) => {
   if (e.button === 1) e.preventDefault();
@@ -1864,8 +1946,8 @@ map.getCanvas().addEventListener('pointerdown', (e) => {
     if (isNavActive) return;
     middleStartTime = Date.now(); middleStartPos = { x: e.clientX, y: e.clientY }; middleCurrentPos = { x: e.clientX, y: e.clientY };
     navSmoothX = 0; navSmoothY = 0; isDragging = false; isNavActive = true;
-    const rect = map.getCanvas().getBoundingClientRect();
-    const pivot = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
+    navCanvasRect = map.getCanvas().getBoundingClientRect();
+    const pivot = map.unproject([e.clientX - navCanvasRect.left, e.clientY - navCanvasRect.top]);
     middleStartLlngLat = (!isNaN(pivot.lng) && !isNaN(pivot.lat)) ? pivot : null;
     smoothedProj = null; crosshair.style.left = e.clientX + 'px'; crosshair.style.top = e.clientY + 'px'; crosshair.style.display = 'block';
     map.triggerRepaint();
@@ -1875,21 +1957,11 @@ map.getCanvas().addEventListener('pointerdown', (e) => {
 window.addEventListener('pointermove', (e) => {
   if (isNavActive) {
     middleCurrentPos = { x: e.clientX, y: e.clientY };
-    const dx = e.clientX - middleStartPos.x, dy = e.clientY - middleStartPos.y;
-    const dist = Math.hypot(dx, dy);
-    const directions = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
-    directions.forEach(d => document.body.classList.remove('nav-' + d));
-    if (dist > 10) {
+    if (!isDragging && Math.hypot(e.clientX - middleStartPos.x, e.clientY - middleStartPos.y) > 10) {
       isDragging = true;
-      const ax = Math.abs(dx), ay = Math.abs(dy);
-      let dir = '';
-      if (ay > ax * 1.8) dir = dy > 0 ? 's' : 'n';
-      else if (ax > ay * 1.8) dir = dx > 0 ? 'e' : 'w';
-      else { if (dx > 0) dir = dy > 0 ? 'se' : 'ne'; else dir = dy > 0 ? 'sw' : 'nw'; }
-      document.body.classList.add('nav-' + dir);
     }
   }
-});
+}, { passive: true });
 
 window.addEventListener('pointerup', (e) => {
   document.body.classList.remove('grabbing');
@@ -1919,7 +1991,7 @@ map.on('render', () => {
     currentNavDir = nextDir;
   }
 
-  const is3D = document.getElementById('terrain-select').value === '3d';
+  const is3D = terrainSelectEl && terrainSelectEl.value === '3d';
   if (is3D) {
     navSmoothX = navSmoothX * 0.8 + dx * 0.2;
     navSmoothY = navSmoothY * 0.8 + dy * 0.2;
@@ -1928,9 +2000,21 @@ map.on('render', () => {
     navSmoothY = dy;
   }
   if (navSmoothX !== 0 || navSmoothY !== 0) {
-    map.jumpTo({ zoom: Math.min(11, Math.max(1.5, map.getZoom() + (-navSmoothY * 0.0005))), bearing: map.getBearing() + (navSmoothX * 0.012) });
+    const currentZoom = map.getZoom();
+    const minZoom = 1.5, maxZoom = 11, softMargin = 1.5;
+    let zoomDelta = -navSmoothY * 0.0005;
+    if (zoomDelta > 0) {
+      const dist = maxZoom - currentZoom;
+      if (dist <= 0) zoomDelta = 0;
+      else if (dist < softMargin) zoomDelta = Math.min(zoomDelta * (dist / softMargin), dist * 0.5);
+    } else if (zoomDelta < 0) {
+      const dist = currentZoom - minZoom;
+      if (dist <= 0) zoomDelta = 0;
+      else if (dist < softMargin) zoomDelta = Math.max(zoomDelta * (dist / softMargin), -dist * 0.5);
+    }
+    map.jumpTo({ zoom: currentZoom + zoomDelta, bearing: map.getBearing() + (navSmoothX * 0.012) });
     if (middleStartLlngLat) {
-      const rect = map.getCanvas().getBoundingClientRect();
+      const rect = navCanvasRect || (navCanvasRect = map.getCanvas().getBoundingClientRect());
       const rawProj = map.project(middleStartLlngLat);
       if (!smoothedProj || !is3D) smoothedProj = { x: rawProj.x, y: rawProj.y };
       else {
