@@ -8,8 +8,6 @@
   --btn-bg: #252525;
   --map-void: #000;
   --shadow: rgba(0, 0, 0, 0.5);
-  --pin-color: #333;
-  --pin-stroke: rgba(255, 255, 255, 0.85);
 }
 
 body.light-mode {
@@ -22,8 +20,6 @@ body.light-mode {
   --btn-bg: #e5e5e5;
   --map-void: #cbe0ff;
   --shadow: rgba(0, 0, 0, 0.1);
-  --pin-color: #ddd;
-  --pin-stroke: rgba(0, 0, 0, 0.85);
 }
 
 body {

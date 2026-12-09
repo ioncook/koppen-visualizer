@@ -10,8 +10,6 @@ let currentMonth = "12";
 let currentLayerType = "koppen";
 let lastQueryData = null;
 let lockedTooltipCoords = "";
-let currentMarker = null;
-let elevCache = {};
 let currentBasemapId = "topo";
 let activePopups = [];
 
@@ -91,6 +89,22 @@ window.addEventListener('resize', () => {
   map.resize();
 });
 
+// Recover from mobile tab backgrounding / WebGL texture eviction causing mismatched tile squares
+function refreshActiveLayerOnResume() {
+  if (!map || !map.isStyleLoaded()) return;
+  if (currentLayerType !== 'none') {
+    updateLayers();
+  }
+  map.triggerRepaint();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshActiveLayerOnResume();
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) refreshActiveLayerOnResume();
+});
+map.getCanvas().addEventListener('webglcontextrestored', refreshActiveLayerOnResume);
+
 function getDepth(latLng) {
   if (!latLng || !map || !map.transform) return 0;
   const isGlobe = (projectionSelect && projectionSelect.value === 'globe') || (map.transform && map.transform.isGlobeRendering);
@@ -110,7 +124,9 @@ function getDepth(latLng) {
     const pixMat = map.transform._pixelMatrix3D || map.transform._pixelMatrix;
     if (pixMat) {
       const worldSize = map.transform.worldSize;
-      const mx = (latLng.lng + 180) / 360 * worldSize;
+      const centerLng = map.getCenter().lng;
+      const lng = latLng.lng + Math.round((centerLng - latLng.lng) / 360) * 360;
+      const mx = (lng + 180) / 360 * worldSize;
       const radLat = latLng.lat * Math.PI / 180;
       const my = (1 - Math.log(Math.tan(radLat) + 1 / Math.cos(radLat)) / Math.PI) / 2 * worldSize;
       return mx * pixMat[3] + my * pixMat[7] + pixMat[15];
